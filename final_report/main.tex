@@ -1,0 +1,1167 @@
+% =====================================================================
+%  10-718 Final Report — Simulated Review Panels for Pre-Submission Feedback
+%  Daniel Gitelman, Avi Amalanshu, Michael Zhou
+%
+%  Template consolidating: Revised proposal + Baselines (Oct), Initial ML
+%  solution (Oct 29), Iteration 2, Field evaluation (Nov), + Module 2.
+%
+%  Page budget (from the assignment):
+%    Revisions table ............ short, near the front
+%    1 Problem & scope .......... ~1 page
+%    2 Evaluation chain ......... ~1 page
+%    3 System & model comparison  2-3 pages
+%    4 Module 2 analysis ........ ~2 pages
+%    5 Field evaluation ......... 1-2 pages
+%    6 Recommendation/limits .... 1-2 pages
+%    Appendices ................. unlimited (tables, power, prompts, data, code)
+%
+%  Conventions:  \todo{...} marks text still to write (red, easy to grep).
+%                Set \showtodosfalse below to hide all of them for submission.
+%                Tables/figures produced by scripts/report.sh are pulled in
+%                from ../report/ when they exist (see \maybeinput).
+% =====================================================================
+\documentclass[11pt]{article}
+
+% ---------- layout & fonts ----------
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{parskip}           % remove if you prefer indented paragraphs
+
+% ---------- math ----------
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+
+% ---------- tables & figures ----------
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{siunitx}
+\sisetup{table-format=1.3}
+
+% ---------- misc ----------
+\usepackage{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{etoolbox}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\usepackage[numbers,sort&compress]{natbib}
+
+% =====================================================================
+%  Macros
+% =====================================================================
+% --- todo markers ---
+\newif\ifshowtodos \showtodostrue        % \showtodosfalse for submission
+\DeclareRobustCommand{\todo}[1]{\ifshowtodos{\color{red}\textbf{[TODO:} #1\textbf{]}}\fi}
+
+% --- project links ---
+\newcommand{\repo}{\url{https://github.com/Michael-Z-J/10718_MALD}}
+
+% --- system names (keep consistent with earlier reports) ---
+\newcommand{\Agentic}{Ours (agentic)}
+\newcommand{\Single}{Ours (single prompt)}
+\newcommand{\MLbase}{ML baseline}
+\newcommand{\nonMLbase}{non-ML baseline}
+
+% --- metrics ---
+\newcommand{\recw}{\mathrm{rec}_w}
+\newcommand{\recten}{\mathrm{rec@10}}
+\newcommand{\ndcgc}{\mathrm{nDCG}_c}
+\newcommand{\ndcgfive}{\mathrm{nDCG@5}}
+\newcommand{\match}{\mathrm{match}}
+\newcommand{\Gp}{G_p(c)}
+\newcommand{\Yp}{Y_p}
+
+% --- include a generated table/figure only if it exists ---
+\newcommand{\maybeinput}[1]{\IfFileExists{#1}{\input{#1}}{\todo{missing file \texttt{\detokenize{#1}}}}}
+\newcommand{\maybegraphic}[2][width=\linewidth]{\IfFileExists{#2}{\includegraphics[#1]{#2}}{\fbox{\parbox{0.9\linewidth}{\centering\todo{missing figure \texttt{\detokenize{#2}}}}}}}
+\graphicspath{{../report/}{../work/figures/}{figures/}}
+
+% --- feedback box (same look as earlier submissions) ---
+\newtcolorbox{feedback}[1]{%
+  enhanced, breakable, colback=gray!8, colframe=black!75,
+  fonttitle=\bfseries\small, title={Feedback: #1},
+  boxrule=0.6pt, arc=2pt, left=6pt, right=6pt, top=3pt, bottom=3pt,
+  fontupper=\small}
+
+% --- metric definition box (same look as the field-eval report) ---
+\newtcolorbox{metricbox}[1]{%
+  enhanced, colback=blue!3, colframe=blue!45!black,
+  fonttitle=\bfseries, title={#1},
+  boxrule=0.6pt, arc=2pt, left=6pt, right=6pt}
+
+% --- prompt listing style ---
+\lstdefinestyle{prompt}{basicstyle=\ttfamily\footnotesize, breaklines=true,
+  frame=single, columns=fullflexible, backgroundcolor=\color{gray!5},
+  showstringspaces=false}
+
+% =====================================================================
+\title{Final Report 10718:\\Simulated Review Panels for Pre-Submission Feedback}
+\author{Daniel Gitelman, Avi Amalanshu, Michael Zhou}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Code:} \repo{} (corpus build, both methods, both baselines,
+evaluation, Module~2 analysis; the README lists the command behind every number).
+
+
+% ---------------------------------------------------------------------
+\section*{Summary}
+Our goal is to tell authors, a few weeks before a conference deadline, which
+concerns reviewers will raise about their draft. The system reads the first
+draft and returns a panel of six simulated reviews with rubric scores and an
+area-chair meta-review: a ranked list of issues, each flagged as
+\emph{relevant} (fixing it would change what reviewers think) and
+\emph{doable} (fixable before the deadline). We built two versions. In
+\Single{}, one call writes the panel and the meta-review. In \Agentic{}, six
+calls each write one review while imitating a real reviewer of a related past
+paper, and issues are ranked by how many simulated reviewers raised them.
+
+On 40 ICLR 2023 papers from CASIMIR, held out in time from everything the
+systems retrieve, \Agentic{} is the only system whose gain over a one-prompt
+\MLbase{} is clearly above noise on the task metric, consensus-weighted recall
+($+0.042$, 95\% CI $[0.023, 0.060]$); ranking quality is on par for all LLM
+systems. A stronger paper-reading judge reverses the order of our two versions
+on a 12-paper subset, so the comparison between them depends on how issues
+are matched to real concerns; human labels on 10 papers side with the judge's
+direction but agree poorly with its individual labels.
+For Module~2 we wrapped the panel's predicted review scores in
+\emph{conformal prediction intervals}. \todo{One-line finding, e.g.\ 90\%
+intervals cover 37/40 papers but are 3.8 points wide on the 1--10 scale and
+barely narrower than intervals that ignore the model; what we changed.}
+We designed a three-arm randomized trial (control, \MLbase{}, \Agentic{};
+117 papers per arm for a 0.05 effect on the rescaled first-round score) and
+ran a simulated pilot with agent authors and reviewers, in which every
+revision moved the score by less than 0.3 points.
+\todo{Recommendation in one sentence.}
+
+% ---------------------------------------------------------------------
+\section*{Revisions from earlier submissions}
+\label{sec:revisions}
+% Every item flagged in ANY earlier submission, and where it is addressed.
+% Rows marked \todo{} should be checked against the graded feedback.
+
+{\small
+\begin{longtable}{@{}p{0.15\linewidth}p{0.38\linewidth}p{0.41\linewidth}@{}}
+\toprule
+\textbf{Submission} & \textbf{Flagged item} & \textbf{Where / how addressed} \\
+\midrule\endfirsthead
+\toprule
+\textbf{Submission} & \textbf{Flagged item} & \textbf{Where / how addressed} \\
+\midrule\endhead
+\bottomrule\endfoot
+% --- Proposal ---
+Proposal & Problem statement and deployment scenario vague & \cref{sec:problem}: who, when, what they do with the output \\
+Proposal & Goal (``realistic and actionable'') not measurable & \cref{sec:goal}: concerns raised in official first-round reviews \\
+Proposal & Action / how the tool is used & \cref{sec:action} \\
+Proposal & Capacity unjustified & \cref{sec:capacity} \\
+Proposal & Data: consider CASIMIR, not only PeerRead & \cref{sec:data}, \cref{app:data}: CASIMIR is the only corpus used \\
+Proposal & ML analysis type unclear & \cref{sec:problem} \\
+Proposal & How would we know it worked & \cref{sec:evalchain} (offline), \cref{sec:field} (trial) \\
+Proposal & Non-ML baseline was a generic checklist & \cref{sec:baselines}: retrieval of reviews of similar past papers \\
+% --- Baselines ---
+Baselines & Metric contrived; hand-picked $\tau=0.5$ & \cref{sec:evalchain}: both thresholds swept, curves + pooled value \\
+Baselines & Capacity of five issues/week arbitrary & \cref{sec:capacity}: grounded in pilot and data; nDCG@5 \\
+Baselines & Use data beyond the small ICLR sample & \cref{sec:data}: CASIMIR, 15{,}646 forums, temporal split \\
+Baselines & Evaluate doability and relevance of each suggestion & \cref{sec:flags}, \cref{app:tables} \\
+Baselines & Output format and baseline roles & \cref{sec:method}: panel + meta-review; baselines re-run \\
+% --- Initial solution ---
+Initial solution & \todo{flagged item(s) from grader} & \todo{} \\
+% --- Iteration 2 ---
+Iteration 2 & \todo{flagged item(s) from grader} & \todo{} \\
+% --- Evaluation assignment ---
+Evaluation & Consider a model-selection metric that uses recall & \cref{sec:selection}, \cref{tab:theta}: rec@10 check; nDCG@5 adopted \\
+Evaluation & \todo{e.g.\ secondary outcomes loosely specified} & \cref{sec:field-design}, item 5 rewritten \\
+Evaluation & \todo{e.g.\ pilot did not compute recurrence of flagged issues} & \cref{sec:pilot} \\
+Evaluation & \todo{other} & \todo{} \\
+\end{longtable}
+}
+
+% =====================================================================
+\section{Problem and scope}\label{sec:problem}
+
+\paragraph{Problem.}
+Researchers submitting to ML conferences receive formal feedback only after
+submission, with a short rebuttal window that rarely leaves time for new
+baselines, experiments or reworked analyses, so the weaknesses that most
+affect acceptance are often the hardest to fix once reviews arrive. Review is
+also noisy: in the NeurIPS 2021 consistency experiment two committees
+disagreed on 23\% of decisions~\citep{beygelzimer2023neurips}. Before
+submission, the alternative is feedback from mentors and peers, which costs
+their time, is unevenly available, and tends to miss what an outside reviewer
+would raise because colleagues share the author's assumptions.
+
+\paragraph{Goal.}\label{sec:goal}
+Reduce the number of substantive concerns (missing baselines, insufficient
+experiments, unsupported claims, missing details) that official first-round
+reviewers raise about a submission, compared with similar submissions whose
+authors did not use the system. Unit: one submitted paper. Population:
+first-author submissions by ML PhD students to ML conferences with open review.
+Because the goal can only be measured prospectively, offline we measure the
+step before it: whether the system, run on the draft, names the concerns the
+real reviewers went on to raise (\cref{sec:evalchain}); the trial in
+\cref{sec:field} measures the goal itself, with review scores as the outcome.
+
+\paragraph{Action and decision-maker.}\label{sec:action}
+The first author decides. About four weeks before the deadline they run the
+system on their draft and receive six reviews with rubric scores and the
+ranked, flagged meta-review. For each issue they fix it, acknowledge it (e.g.\
+as a limitation) or dismiss it, scheduling substantial fixes first since these
+cannot be done during a rebuttal. They may rerun the system on a revised draft
+up to two more times. The system never edits the draft.
+
+\paragraph{Capacity.}\label{sec:capacity}
+An author reads from the top and acts on a few issues per revision. We set
+$K=5$: the pilot editors addressed 83--90\% of the first five issues of our
+output but 74\% of the full list (\cref{sec:pilot}); five is about one
+review's worth of weaknesses; and a typical test paper has 0--10 concerns
+shared by two or more real reviewers (median 21--38.5 concerns in total,
+depending on grouping). The model metric (nDCG@5) encodes this cut; recall is
+also reported at 1, 3, 5, 10 and 20 issues so no conclusion rests on $K$ alone.
+
+\paragraph{ML analysis type.}
+Prediction (which concerns reviewers will raise, and what scores they will
+give) and generation (the reviews and proposed fixes).
+
+% =====================================================================
+\section{The evaluation chain}\label{sec:evalchain}
+
+\paragraph{Ground truth.}
+Muse-Glimmer-28B (never used as a generator) splits each real review into
+atomic weaknesses tagged by rubric axis, and marks each as resolved or still
+open from that reviewer's post-rebuttal follow-up. Weaknesses of different
+reviewers are grouped into concerns $\Gp$ when their MiniLM cosine similarity
+is at least $c$; $n_C$ is the number of reviewers behind concern $C$. A system
+issue $x$ matches $C$ when $\match_\tau(x,C)=\mathbf 1[\max_{u\in C}
+m(x)^\top m(u)\ge\tau]$. No threshold is hand-picked: every metric is
+computed on the 99 cells $c\in\{0.30,\dots,0.80\}$, $\tau\in\{0.40,\dots,
+0.80\}$, shown as curves, and pooled into one number.
+
+\begin{metricbox}{Task metric: consensus-weighted recall ($\recw$)}
+Share of the real reviewers' concerns that the meta-review $L_p$ states, each
+weighted by how many reviewers raised it; units: fraction of reviewer-weighted
+concerns, population: ICLR 2023 submissions.
+\[
+\recw(p;c,\tau)=\frac{\sum_{C\in\Gp} n_C\,\max_{x\in L_p}\match_\tau(x,C)}{\sum_{C\in\Gp} n_C},
+\]
+pooled by summing numerators and denominators over papers and cells.
+\end{metricbox}
+
+\begin{metricbox}{Model metric: $\ndcgfive$ with consensus gain}
+Issue $i$ is credited with the most widely shared not-yet-credited concern it
+matches, gain $g_i=n_{C_i}$ (0 if none); $g^*$ are the $n_C$ sorted decreasingly.
+\[
+\ndcgfive(p;c,\tau)=\frac{\sum_{i=1}^{\min(5,L)} g_i/\log_2(i+1)}{\sum_{i=1}^{\min(5,|\Gp|)} g_i^*/\log_2(i+1)},
+\]
+averaged over papers and cells; ties broken by rec@5. The constraint is the
+author's capacity of $K=5$ issues (\cref{sec:capacity}).
+\end{metricbox}
+
+Until the evaluation assignment the model metric was $\ndcgc$, the same
+formula over the whole list with denominator $\min(L,|\Gp|)$. That
+denominator depends on list length, so a one-issue list that hits the top
+concern scores 1, and the metric favours short lists while $\recw$ favours
+long ones. The fixed cut removes both biases. \todo{All headline numbers
+below still use $\ndcgc$, under which the model was selected; add $\ndcgfive$
+columns once recomputed.}
+
+\paragraph{From model metric to task.}
+If the first issues of the list are concerns reviewers will raise, authors who
+fix them should see fewer of them, and better scores, in the official reviews.
+This needs (i) concerns about the draft to predict concerns about the revision,
+(ii) our matcher to agree with human judgement, (iii) the concerns to be
+fixable in time, (iv) three to five reviewers to be a fair target, and (v)
+2023 reviewing to resemble reviewing at deployment without the LLMs having
+memorised the test reviews. The trial's secondary outcome, recurrence of
+flagged issues, tests (i)--(iii) directly (\cref{sec:field}).
+
+\paragraph{Selection and why it matches deployment.}\label{sec:selection}
+At deployment the system sees a new draft and only reviews public before the
+deadline. We reproduce this one cycle earlier. Validation: 12 ICLR 2022
+papers, retrieval from ICLR 2020--21. Test: 40 ICLR 2023 papers, retrieval
+from ICLR 2020--22 and NeurIPS 2022; the 2,738 other ICLR 2023 forums,
+reviewed concurrently, are excluded. Every system reads only the first
+submitted version. Over the 24 agentic configurations $H$ we selected
+$\hat h=\arg\max_{h\in H}\ndcgc(h;V)$, wrote it to a file, and only then
+scored test outputs.
+
+\begin{feedback}{consider a model-selection metric that uses recall}
+We selected by $\ndcgc$ and used $\recw$ only to break ties.
+\end{feedback}
+We chose rec@10 as the candidate before looking. It selects the same
+configuration except $\theta=0.25$ instead of $0.30$; whole-list $\recw$
+selects $\theta=0.10$ with 22 issues per paper (\cref{tab:theta}). The
+disagreement is again about list length, which is why nDCG@5 replaces
+$\ndcgc$ for every evaluation after the test set was scored.
+
+% =====================================================================
+\section{What we built and the model comparison}\label{sec:built}
+
+\subsection{Data}\label{sec:data}
+CASIMIR~\citep{jourdan2024casimir} holds 15,646 OpenReview forums with
+reviews, author responses, reviewer follow-ups, decisions, and the
+sentence-aligned text of every paper version, so systems read the draft the
+reviewers read. Venues' rubrics are mapped to soundness, contribution and
+overall, each rescaled to $[0,1]$ per venue-year. CASIMIR keeps only papers
+with two or more versions, which over-represents accepted papers (21 of our
+40 test papers, against a 32\% acceptance rate), so we report accepted and
+rejected papers separately. Leakage controls and counts are in
+\cref{app:data}.
+
+\subsection{Baselines}\label{sec:baselines}
+\textbf{\MLbase{}}: the prompt of our first report, one call returning the
+five most important weaknesses with a severity each; this is what an author
+gets from a general chatbot today. \textbf{\nonMLbase{}}: retrieve the six
+nearest past papers by bge-large similarity of title and abstract, take one
+real review of each as a panel member, extract weakness sentences by rules,
+and rank categories by how many reviews raise them.
+
+\subsection{Our methods}\label{sec:method}
+Both versions output six reviews (rubric scores; weaknesses tagged by axis with
+a fix and an effort estimate) and a ranked meta-review, as schema-constrained
+JSON, on Gemma-4-12B-it.
+\textbf{\Single{}} writes all of it in one call.
+\textbf{\Agentic{}} retrieves the 200 nearest past papers and gives each of six
+reviewers one real reference review for strictness and detail: three
+\emph{unconditional} reviewers get references from different score terciles,
+and three \emph{rebuttal-mode} reviewers get references whose authors later
+said the rebuttal addressed their concerns, and are asked for the concerns
+that would change their score. The six reviews' weaknesses are clustered
+(average linkage, cosine distance $\theta$) and clusters ranked by
+$\pi(K)=|R(K)|/6+w\,d(K)$, where $d(K)$ is the raisers' mean score deficit on
+the cluster's axis. An issue is relevant if two or more reviewers raised it,
+and doable unless most effort votes say ``months''.
+
+\begin{figure}[H]
+\centering
+\todo{Optional pipeline diagram: draft $\to$ retrieval $\to$ 6 reviewers $\to$ clustering $\to$ ranked meta-review.}
+\caption{System overview.}\label{fig:system}
+\end{figure}
+
+\subsection{Models and hyperparameters explored}
+Generators: Gemma-4-12B-it (4-bit) and Nemotron-3.5-Bolt-E4B (5-bit), used as
+released. Muse-Glimmer-28B parses reviews and is a second matcher; bge-large
+serves retrieval and clustering; all-MiniLM-L6-v2 groups and matches in the
+evaluation; Claude Opus 5.5 is a paper-reading judge. No generator was
+fine-tuned, due to compute. On validation we compared generator, reference
+reviews on/off, 0 or 3 rebuttal-mode reviewers, $\theta\in\{0.10,\dots,0.30\}$,
+$w\in\{0,0.5,1\}$, and ranked-list vs.\ LLM-written meta-review (24 agentic
+configurations, \cref{app:tables}). Selected: Gemma, reference reviews, 3+3
+reviewers, $\theta=0.3$, $w=0$, ranked list. \todo{Qwen runs, if any.}
+
+\subsection{Results}\label{sec:results}
+\begin{table}[H]
+\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+System & $\ndcgc$ & $\Delta$ [95\% CI] & $\recw$ & $\Delta$ [95\% CI] & rec@10 & issues \\
+\midrule
+\nonMLbase & 0.146 & $-0.090$ [$-0.133$, $-0.048$] & 0.077 & $-0.016$ [$-0.030$, $-0.003$] & 0.077 & 9.1 \\
+\MLbase    & 0.236 & --                           & 0.094 & --                           & 0.094 & 4.9 \\
+\Single    & 0.241 & $+0.004$ [$-0.036$, 0.045]   & 0.106 & $+0.012$ [$-0.005$, 0.030]   & 0.106 & 6.5 \\
+\Agentic   & 0.249 & $+0.013$ [$-0.029$, 0.052]   & 0.136 & $+0.042$ [0.023, 0.060]      & 0.135 & 8.1 \\
+\bottomrule
+\end{tabular}}
+\caption{Test (40 ICLR 2023 papers), embedding matcher, pooled over the
+$(c,\tau)$ grid. $\Delta$: difference to the \MLbase{}, paired bootstrap over
+papers (2{,}000 resamples). \todo{add $\ndcgfive$.} Full tables in
+\cref{app:tables}.}
+\label{tab:main}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\maybegraphic[width=0.85\linewidth]{test_curves.pdf}
+\caption{Test: pooled metrics against grouping threshold $c$ (left) and
+matching threshold $\tau$ (right). The ordering of systems holds across both.}
+\label{fig:curves}
+\end{figure}
+
+\Agentic{} also raises recall of concerns shared by two or more reviewers
+from 0.169 to 0.234 ($+0.065$ [0.024, 0.103]) and of concerns later resolved
+in the rebuttal from 0.060 to 0.144, at equal precision (0.279). In absolute
+terms an author reading its top ten issues sees about 14\% of the
+consensus-weighted concerns.
+
+\paragraph{Relevance and doability flags.}\label{sec:flags}
+Issues flagged relevant match real concerns more often than unflagged ones
+(lift $+0.02$ for \Agentic{}, $+0.08$ for \Single{}). Against the rebuttal
+ground truth, \Agentic{}'s doable flag leans the right way (gap $+0.14$
+between resolved and open concerns, CI $[-0.32,0.47]$) and \Single{}'s the
+wrong way ($-0.15$); the Opus judge finds \Agentic{}'s doable flag
+uninformative ($\kappa=0$; almost every issue is marked doable) and
+\Single{}'s weakly informative ($\kappa=0.27$).
+
+\paragraph{Score agreement.}
+\Agentic{}'s panel-mean scores follow the real reviewers' jointly over the
+three axes (pooled Spearman 0.32 [0.08, 0.52], distance-correlation
+$p=0.013$) and separate accepted from rejected papers with AUC 0.65;
+\Single{}'s do not (0.16, CI includes zero; AUC 0.58). All panels compress
+overall scores toward the middle (too low on accepted, too high on rejected
+papers) and are optimistic on contribution. Module~2 (\cref{sec:module2})
+asks how far an author can trust these predicted scores for their own paper.
+
+\paragraph{Sensitivity to the matcher.}
+Muse-Glimmer as matcher keeps the ordering and widens the gaps (\Agentic{}
+$\ndcgc$ 0.327 vs.\ 0.287 \Single{}, 0.239 \MLbase{}). Claude Opus 5.5,
+reading each paper and blind to system identity on 12 test papers, finds both
+versions' issues equally valid (44\% vs.\ 47\% fully valid, $\sim$95\% at
+least partly) but reverses the order on coverage: \Single{} states 0.132 of
+real weaknesses and \Agentic{} 0.082 (CI $[-0.10,0.00]$), at every $c$.
+A likely cause is that \Agentic{} copies long reviewer sentences in the
+paper's own vocabulary, which score high embedding similarity without stating
+the same problem. Human labels on 10 of the test papers point the same way as
+the judge: \Single{}'s issues are more often valid and of high importance
+($+0.11$, CI $[0.01, 0.21]$) and cover slightly more real items ($+0.024$, CI
+$[0.000, 0.049]$). The annotator and the judge agree poorly issue by issue,
+however (Cohen's $\kappa\le0.15$ on validity), so the judge cannot yet stand
+in for human labels or sharpen them with prediction-powered inference
+(\cref{app:human}).
+
+% =====================================================================
+\section{Module 2: uncertainty estimation with conformal prediction}\label{sec:module2}
+% ~2 pages. NOT a description of the topic. Cover:
+%   (a) why this topic, for this system   (b) which method(s), and why
+%   (c) why we expected it to help        (d) how we evaluated it
+%   (e) how it did -- on its own objective AND on the overall task/goal
+%   (f) what we changed because of it (or: nothing, and why)
+% Code: mald/conformal.py; results: work/out/test/conformal_m.json;
+% figures: work/figures/conformal_overall_{70,90}[_clean].png
+
+\subsection{Why this topic}
+The panel gives the author a predicted score per rubric axis, and
+\cref{sec:results} shows these scores carry signal on average across papers
+(joint Spearman 0.32, AUC 0.65). But an author sees one number for one paper,
+and nothing in the output says how far off it may be. A panel mean of 5.5
+means something very different if the real score could be anywhere from 3 to 8
+than if it is within half a point, and it changes the decision the author makes:
+whether to treat the predicted score, or the weaker axis, as a reason to
+restructure the paper. Point estimates also hid two failures we found: the
+panels compress scores toward the middle and are optimistic on contribution.
+\todo{Edit; add why conformal rather than other uncertainty methods
+(e.g.\ ensemble spread of the six reviewers, Bayesian calibration).}
+
+\subsection{Method implemented and why}
+Split conformal prediction~\citep{angelopoulos2021gentle} with leave-one-out calibration on the paper level
+(\texttt{mald/conformal.py}). For paper $p$ and axis $a$, the prediction is the
+panel-mean score $\hat s_{p,a}$ and the truth the mean real score $s_{p,a}$,
+both on $[0,1]$. With residuals $r_i=s_i-\hat s_i$ on the $n$ calibration
+papers and $\hat q_\beta(\cdot)$ the $\lceil(n+1)(1-\beta)\rceil$-th smallest
+value, we compare three intervals at miscoverage $\alpha$:
+\begin{itemize}
+\item \textbf{signed}: $[\hat s-\hat q_{\alpha/2}(-r),\ \hat s+\hat q_{\alpha/2}(r)]$, which corrects the panel's bias per axis;
+\item \textbf{absolute}: $\hat s\pm\hat q_\alpha(|r|)$, symmetric;
+\item \textbf{no model}: the signed interval with $\hat s\equiv0$, i.e.\ quantiles of the real scores alone. This is the baseline: an interval that ignores the system.
+\end{itemize}
+Intervals are clipped to $[0,1]$, which keeps coverage. Under exchangeability
+of papers, $\Pr(s\in\text{interval})\ge1-\alpha$ marginally over papers. We
+chose split conformal because it needs no retraining of an LLM pipeline, holds
+for any score predictor and any score distribution, and works at $n=40$;
+the signed variant because \cref{sec:results} showed a per-axis bias.
+\todo{Why LOO on test instead of calibrating on validation: with 12 validation
+papers, $\lceil13\cdot0.95\rceil=13>12$, so the 90\% signed interval is
+unbounded.}
+
+\subsection{Why we expected it to help}
+\todo{Hypothesis stated before results, e.g.: if the panel scores carry
+paper-specific information, conformal intervals built on them should be
+narrower than the no-model intervals at the same coverage, and narrow enough
+(well under the 3-point gap between a reject and an accept score) for an
+author to act on.}
+
+\subsection{How we evaluated it}
+On the 40 test papers and \Agentic{}, each paper is calibrated on the other 39
+(no paper calibrates its own interval). We report empirical coverage and mean
+width for $\alpha\in\{0.1,0.2\}$, per axis, against the no-model intervals.
+\todo{Also: calibrate on validation; \Single{}; conditional coverage on
+accepted vs.\ rejected papers.}
+
+\subsection{Results}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llcccccc}
+\toprule
+& & \multicolumn{3}{c}{90\% ($\alpha=0.1$)} & \multicolumn{3}{c}{80\% ($\alpha=0.2$)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Axis & & signed & absolute & no model & signed & absolute & no model \\
+\midrule
+overall      & coverage & 0.925 & 0.925 & 0.950 & 0.825 & 0.800 & 0.800 \\
+             & width    & 0.424 & 0.407 & 0.442 & 0.350 & 0.363 & 0.344 \\
+soundness    & coverage & 0.900 & 0.925 & 0.925 & 0.850 & 0.875 & 0.825 \\
+             & width    & 0.463 & 0.439 & 0.471 & 0.274 & 0.332 & 0.328 \\
+contribution & coverage & 0.900 & 0.925 & 0.950 & 0.825 & 0.825 & 0.850 \\
+             & width    & 0.452 & 0.586 & 0.456 & 0.317 & 0.512 & 0.412 \\
+\bottomrule
+\end{tabular}
+\caption{Conformal intervals for \Agentic{}'s panel-mean scores, 40 test
+papers, leave-one-out calibration. Width on the $[0,1]$ scale (multiply by 9
+for the 1--10 overall scale). ``No model'': interval from the real scores
+alone.}
+\label{tab:module2}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\maybegraphic[width=0.8\linewidth]{conformal_overall_90_clean.png}
+\caption{90\% signed intervals for the overall score, test papers sorted by
+predicted score; dashed line: score 6. 37 of 40 are covered, at a mean width
+of 3.8 points.}
+\label{fig:conformal}
+\end{figure}
+
+Coverage is at or above nominal for every method and axis, as the guarantee
+promises. The intervals are wide, however. At 90\% the overall interval spans
+3.8 points on the 1--10 scale, which in \cref{fig:conformal} straddles the
+acceptance region for nearly every paper, and it is only 4\% narrower than the
+interval that ignores the model (0.424 vs.\ 0.442). At 80\% the panel helps on
+soundness (0.274 vs.\ 0.328, 17\% narrower) and contribution (0.317 vs.\
+0.412, 23\%) but not on overall (0.350 vs.\ 0.344). The signed interval beats
+the absolute one on contribution, where the panel is biased upward. \todo{Check
+and interpret; 40 papers make widths noisy.}
+
+\subsection{Effect on the overall task}
+\todo{What it changed, e.g.: the per-paper overall score is too uncertain to
+show an author as a number; show the interval, or show only the axis-level
+signal where the model narrows the interval (soundness, contribution); feeds
+the per-axis calibration in next steps; the trial's primary outcome is
+unaffected. If nothing changed in the system or recommendation, say so and why.}
+
+% =====================================================================
+\section{Field evaluation: design and pilot}\label{sec:field}
+
+\subsection{Design}\label{sec:field-design}
+\begin{enumerate}[label=\textbf{\arabic*.}, leftmargin=*]
+\item \textbf{Causal question.} Does receiving \Agentic{}'s output four weeks
+  before the deadline raise the first-round review scores of a submission, for
+  ML PhD students preparing first-author submissions, compared with the
+  feedback they get today (advisors, colleagues, general chatbots)?
+\item \textbf{Unit of randomization.} First authors (all their papers in a
+  cycle share an arm, to avoid within-author spillover), blocked by lab
+  $\times$ target venue. Analysis at the paper level with standard errors
+  clustered by first author.
+\item \textbf{Arms} (equal allocation). \emph{Control}: usual practice; the
+  output is generated, stored and released after reviews. \emph{\MLbase{}}:
+  five weaknesses from one prompt, same interface and reruns; separates our
+  panel from any LLM feedback. \emph{\Agentic{}}: full panel and flagged
+  meta-review. Primary contrast \Agentic{} vs.\ control; secondary
+  \Agentic{} vs.\ \MLbase{}. \todo{Swap in \Single{} if human match labels
+  favour it.}
+\item \textbf{Primary outcome.} Mean overall score of the official
+  first-round reviews (before the author response), rescaled:
+  \[
+  \Yp=\frac{1}{R_p}\sum_{r=1}^{R_p}\frac{o_r-o_{\min}}{o_{\max}-o_{\min}}.
+  \]
+\item \textbf{Secondary outcomes.} \todo{Tighten:} (a) recurrence: share of
+  the system's first five issues raised by real reviewers, compared between
+  arms (in control it is the system's real-world precision); (b) share of
+  flagged issues the author addressed, from the per-issue checkbox; (c) issues
+  judged unaddressable in time; (d) revision time and other help used (survey).
+\item \textbf{Power.} SESOI $\delta=0.05$ on $\Yp$ (one of four reviewers
+  moving one step on a 1--10 scale), $\sigma=0.13$, two-sided $t$-test and
+  TOST at $\alpha=0.05$: 117 papers per arm (351 total), about two deadlines.
+  Details in \cref{app:power}.
+\item \textbf{Risks.} Spillover (personal login, no export; survey; biases
+  toward zero). Non-compliance (log opens; ITT primary, complier effect by
+  IV). Authors knowing their arm (the \MLbase{} arm holds interface, timing
+  and reruns fixed; reviewers are not told).
+\end{enumerate}
+
+\subsection{Pilot}\label{sec:pilot}
+A real pilot needs a full review cycle, so we simulated it on 10 ICLR 2023 test
+papers (5 accepted, 5 rejected) with Claude Opus 5.5 agents as authors and
+reviewers. Every paper was revised in every arm (self-revision, \MLbase{}
+output, \Agentic{} output), so comparisons are within paper; editors had a
+1,200-word budget in two modes, text only and with up to two simulated result
+tables; three blinded reviewer agents scored each of 82 versions.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{text only} & \multicolumn{3}{c}{simulated results} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+& self & ML & Ours & self & ML & Ours \\
+\midrule
+Change from original & $+0.23$ & $+0.07$ & $+0.07$ & $+0.13$ & $+0.23$ & $+0.27$ \\
+Papers up / same / down & 6/3/1 & 3/5/2 & 2/7/1 & 5/3/2 & 5/5/0 & 5/5/0 \\
+Items addressed (full or part) & -- & 0.68 & 0.74 & -- & 0.82 & 0.92 \\
+\bottomrule
+\end{tabular}
+\caption{Pilot: change in the mean overall score of three reviewer agents
+(1--10 scale; original mean 4.83, real mean 5.62). Per-paper scores in
+\cref{app:tables}.}
+\label{tab:pilot}
+\end{table}
+
+Every revision moved the score by less than 0.3 points, and 10 papers cannot
+separate the arms. With simulated results our output gave the largest gain
+and lowered no paper; in text-only mode self-revision did best, plausibly
+because our output names many concerns needing new experiments, which
+text-only editors could only acknowledge. Editors with our output also wrote
+the most. On the measurement side, reviewer agents used only scores 3, 5 and
+6 and agreed on 61\% of versions, so they give less information than real
+reviewers. The procedure ran end to end (rebuild, feedback, revision,
+compilation, blinded review, aggregation). \todo{What changed in the design
+because of the pilot; recurrence not yet computed.}
+
+% =====================================================================
+\section{Recommendation, limitations, and next steps}\label{sec:recommendation}
+
+\subsection{Recommendation}
+\todo{Draft:} Do not yet replace \Single{} with \Agentic{}. \Agentic{} finds
+more of what reviewers raise under two matchers and its scores track
+reviewers', but a stronger judge reverses the coverage comparison and both
+cover only about 14\% of weighted concerns, far from the 50\% bar we set in
+our first report. If deployed now, show both: \Agentic{}'s per-axis scores
+with their conformal intervals to point at weak axes, and \Single{}'s list with
+its relevance flags. Run the trial only after human match labels decide which
+version enters it.
+
+\subsection{Limitations}
+\begin{itemize}
+\item Matchers disagree on our two versions. Human labels (one annotator, 10 papers) side with the paper-reading judge on direction, but agree poorly with it issue by issue, largely because the two read the definition of a valid issue differently (\cref{app:human}).
+\item One venue-year test set of 40 papers; CASIMIR over-represents accepted papers.
+\item The LLMs were trained after 2023 and may have seen the test reviews.
+\item The doable flag is nearly uninformative; rebuttal-resolved concerns are only a lower bound on what is fixable.
+\item Conformal coverage is marginal and assumes exchangeability with future papers and venues.
+\item The pilot's authors and reviewers are agents of one model family.
+\end{itemize}
+
+\subsection{What we would do next}
+\begin{itemize}
+\item Reconcile the human and judge reading of ``valid'' and importance (re-labelling and worked examples in the judge specification, \cref{app:human}), then add labels from a second annotator; only then can the judge's labels be combined with human ones by PPI\texttt{++} to settle the matcher question.
+\item Prospective evaluation on ICLR 2027; a second test venue; the remaining 37 ICLR 2023 papers.
+\item Per-axis score calibration fitted on validation; a learned doable flag; the Gemma+Nemotron mixed panel (best test nDCG, 0.266, not selected on validation).
+\item \todo{Conformal next steps, e.g.\ conditional coverage by decision, intervals on issue sets.}
+\end{itemize}
+
+% =====================================================================
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+% =====================================================================
+\clearpage
+\appendix
+\section{Comprehensive result tables}\label{app:tables}
+% Generated by scripts/report.sh into ../report/. Each is skipped with a
+% red TODO if the file is missing.
+\subsection{Validation}
+\maybeinput{../report/val_tables.tex}
+\subsection{Test: main systems}
+\maybeinput{../report/test_tables.tex}
+\subsection{Test: other generators and panel variants}
+\maybeinput{../report/test_tables_models.tex}
+\subsection{Test: doability against rebuttal ground truth}
+\maybeinput{../report/rebut_test.tex}
+\subsection{LLM judge (Claude Opus 5.5) on 12 test papers}
+\maybeinput{../report/judge_tables.tex}
+\subsection{Cluster threshold under three selection metrics}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+Agentic, ranked list, $w=0$ & $\ndcgc$ & rec@10 & $\recw$ & issues/paper \\
+\midrule
+$\theta=0.30$ (selected by $\ndcgc$) & 0.261 & 0.111 & 0.112 & 8.2 \\
+$\theta=0.25$ (selected by rec@10)   & 0.251 & 0.137 & 0.144 & 11.3 \\
+$\theta=0.20$                        & 0.257 & 0.132 & 0.166 & 15.6 \\
+$\theta=0.15$                        & 0.245 & 0.122 & 0.181 & 19.4 \\
+$\theta=0.10$ (selected by $\recw$)  & 0.239 & 0.118 & 0.186 & 22.2 \\
+\bottomrule
+\end{tabular}
+\caption{Validation (12 ICLR 2022 papers). \todo{add $\ndcgfive$ column.}}
+\label{tab:theta}
+\end{table}
+
+\subsection{Pilot: per-paper scores}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccccccc}
+\toprule
+& & & \multicolumn{3}{c}{text only} & \multicolumn{3}{c}{simulated results} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Paper (decision) & real & original & self & ML & Ours & self & ML & Ours \\
+\midrule
+UPQualDj1oo (reject)  & 3.50 & 3.00 & 3.00 & 3.00 & 3.00 & 3.00 & 3.00 & 3.00 \\
+GGx4EVTZU5r (reject)  & 4.67 & 3.00 & 3.67 & 3.00 & 3.00 & 3.00 & 3.67 & 3.00 \\
+mVn2JGzlET (reject)   & 4.50 & 5.33 & 5.00 & 5.00 & 5.00 & 5.00 & 5.33 & 5.33 \\
+OKfmDPNPwYF (reject)  & 5.00 & 5.00 & 5.33 & 5.00 & 5.00 & 5.33 & 5.33 & 6.00 \\
+6jqSG88Mf\_D (reject) & 6.00 & 5.67 & 5.67 & 6.00 & 5.67 & 5.67 & 6.00 & 6.00 \\
+9ImtNIZ7bYx (accept)  & 7.00 & 4.33 & 5.00 & 5.00 & 5.00 & 5.00 & 5.00 & 5.00 \\
+1UCaQYUdE\_o (accept) & 6.00 & 5.00 & 5.00 & 5.00 & 5.00 & 5.33 & 5.00 & 5.33 \\
+kkpL4zUXtiw (accept)  & 6.00 & 5.67 & 6.00 & 5.67 & 5.67 & 6.00 & 5.67 & 5.67 \\
+AZFvpnnewr (accept)   & 6.00 & 5.67 & 6.00 & 6.00 & 5.67 & 6.00 & 6.00 & 6.00 \\
+ZBUthI6wK9h (accept)  & 7.50 & 5.67 & 6.00 & 5.33 & 6.00 & 5.33 & 5.67 & 5.67 \\
+\midrule
+Mean & 5.62 & 4.83 & 5.07 & 4.90 & 4.90 & 4.97 & 5.07 & 5.10 \\
+\bottomrule
+\end{tabular}
+\caption{Pilot: mean overall score of three reviewer agents per version (1--10).
+Real: mean of the official ICLR 2023 reviews.}
+\end{table}
+
+\subsection{Module 2: additional results}
+\maybegraphic[width=0.8\linewidth]{conformal_overall_70_clean.png}
+\todo{Caption/context for the 70\% figure (not in \texttt{conformal\_m.json}, which has $\alpha\in\{0.1,0.2\}$); \Single{} and validation-calibrated runs.}
+
+% ---------------------------------------------------------------------
+\section{Human labels and calibration of the LLM judge}\label{app:human}
+% Code: mald/ppi.py (agreement, PPI++, paired differences);
+% results: work/judge/ppi.json; disagreements: work/judge/disagree.csv.
+
+\paragraph{Labels.} One annotator labelled the meta-review issues of
+\Agentic{}, \Single{} and the \nonMLbase{} on the first 10 test papers (233
+issues), with the four labels of the judge specification: valid
+(yes / partial / no), importance (1--3), doable, and the real reviewer items
+the issue states. Systems were anonymised and their letters reshuffled per
+paper, the annotator read the full PDF, and no model was used for labelling.
+Three cells were left blank and are skipped label by label. The annotator did
+not label panel bots or real items, so the allocation and rebuttal metrics
+have no human counterpart.
+
+\paragraph{Judge run used for the comparison.} The labels of the 12-paper
+judge run (\cref{sec:results}) were not available for this analysis, so we
+re-ran the same judge (Claude Opus 5.5 subagents, identical specification,
+blind to system identity, two papers per subagent) on the first 20 test
+papers. The \nonMLbase{} is deterministic and its regenerated output equals,
+word for word, the issues the annotator labelled. For \Single{}, papers 1--10
+use the original issues, recovered from the annotation sheets, so judge and
+annotator rated identical text; papers 11--20 were regenerated with Gemma at
+temperature 0.7 and differ from the outputs behind \cref{tab:main}. All 233
+human-labelled issues were matched to the judge's by exact text, and the
+reviewer items by id and text.
+
+\paragraph{Agreement.} Agreement on the same issues is low for validity and
+importance and moderate for doability and matches (\cref{tab:human-kappa}).
+Leaving out the \nonMLbase{} does not raise validity agreement.
+
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrcccccc}\toprule
+Issues of & $n$ & valid (3-way) & valid = yes & importance & doable & has a match & match F1 \\\midrule
+\nonMLbase{} & 86 & 0.04 & 0.01 & 0.00 & 0.06 & 0.21 & 0.15 \\
+\Single{} & 68 & -0.03 & -0.03 & 0.17 & 0.49 & 0.36 & 0.39 \\
+\Agentic{} & 79 & 0.08 & 0.09 & 0.01 & 0.38 & 0.36 & 0.18 \\
+\Single{} + \Agentic{} & 147 & 0.04 & 0.05 & 0.09 & 0.43 & 0.37 & 0.30 \\
+all three systems & 233 & 0.15 & 0.12 & 0.12 & 0.24 & 0.34 & 0.27 \\
+\bottomrule\end{tabular}}
+\caption{Agreement between the human annotator and the Opus judge on the same issues (10 test papers). Cohen's $\kappa$, linearly weighted for the 3-way validity label and for importance; match F1 over (issue, real item) pairs. 1 is perfect agreement, 0 is chance level.}\label{tab:human-kappa}\end{table}
+
+The disagreement follows three patterns.
+\begin{enumerate}[leftmargin=*]
+\item \emph{Borrowed review text.} The \nonMLbase{} copies weakness
+  sentences from reviews of other papers, and here the two labellers read
+  ``valid'' differently. The judge asks whether the point is about this
+  paper and marks 86\% of these issues ``no''; the annotator, who marks 62\%
+  ``yes'' and 14\% ``no'', appears to ask whether the point is a sound
+  statement in itself. On the GFlowNet scheduling paper
+  (\texttt{ZBUthI6wK9h}), for example, points about REGEL and ProGraML,
+  which the paper does not use, are reasonable remarks but not about this
+  paper. The annotator's notes show the same reading: eleven issues marked
+  ``yes'' or ``partial'' are annotated ``not an issue''. Our instructions did
+  not separate these two questions clearly enough.
+\item \emph{``Yes'' against ``partial''} on the two LLM systems. The
+  annotator calls 88\% of their issues fully valid and none invalid; the
+  judge splits them about evenly between ``yes'' and ``partial''
+  (\cref{tab:human-confusion}), and its split is unrelated to the
+  annotator's: it calls 47\% of the annotator's ``yes'' issues ``yes'' and
+  35\% of the ``partial'' ones.
+\item \emph{Importance one step lower.} Of the 59 LLM-system issues the
+  annotator rates 3, the judge rates 38 as 2; of the 73 rated 2, it rates 45
+  as 1. The judge gives importance 3 to 7 of 147 issues.
+\end{enumerate}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{lccc}\toprule
+& \multicolumn{3}{c}{Judge} \\\cmidrule(lr){2-4}
+Human & yes & partial & no \\\midrule
+yes     & 61 & 64 & 4 \\
+partial & 6  & 10 & 1 \\
+no      & 0  & 0  & 0 \\
+\bottomrule\end{tabular}
+\caption{Validity labels on the issues of \Single{} and \Agentic{} (147
+issues, 10 papers; one issue with a blank human label left out).}
+\label{tab:human-confusion}
+\end{table}
+
+\paragraph{PPI\texttt{++}.} Prediction-powered inference
+(PPI\texttt{++}~\citep{angelopoulos2023ppipp}) treats the human labels $Y$ as the
+target and the judge labels $f$ as a cheap proxy. With $n$ labelled and $N$
+judge-only units,
+\[
+\hat\theta_\lambda=\lambda\,\bar f_N+\big(\bar Y_n-\lambda\,\bar f_n\big),\qquad
+\hat\lambda=\frac{\widehat{\mathrm{Cov}}(Y,f)}{(1+n/N)\,\widehat{\mathrm{Var}}(f)}\ \text{clipped to }[0,1].
+\]
+The second term removes the judge's bias whatever its size, so the estimate is
+valid for any judge; $\lambda=0$ is the human-only estimate. The interval
+narrows only to the extent that the judge's label predicts the human label on
+the same issue: at most a share $\rho^2$ of the variance is removed, even with
+unlimited judge-only papers. Units are issues (real items for item recall),
+pooled per paper; intervals come from a bootstrap over papers.
+
+With the agreement above, $\hat\rho^2\le0.15$ for every metric and $\le0.01$
+for validity, $\hat\lambda\le0.44$ and mostly below 0.2, and the PPI\texttt{++}
+estimates and intervals are essentially the human-only ones
+(\cref{tab:human-ppi}). The judge alone is far off on validity
+(0.44 vs.\ 0.96 for \Single{}) and on high-importance issues, and more
+generous on matches (precision 0.36--0.43 against 0.20--0.29). The 10 extra judge-only papers therefore add
+almost nothing, and more of them would not either; what would help is a judge
+whose labels track the annotator's.
+
+\paragraph{Our two versions under human labels.} The human labels side with
+the paper-reading judge, not with the embedding matcher, on the direction of
+the comparison (\cref{tab:human-diff}): \Single{}'s issues are more often
+fully valid ($+0.15$, interval just reaching zero), more often valid and of
+importance 3 ($+0.11$, interval excluding zero), and cover slightly more real
+reviewer items ($+0.024$, lower end of the interval at zero). In absolute
+terms both cover few items under human matching (0.04--0.06, against
+0.10--0.14 under the judge). Ten papers and one annotator make this a
+direction, not a settled result.
+
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llccccc}\toprule
+System & Metric & Human only & Judge only & PPI\texttt{++} & $\hat\lambda$ & $\hat\rho^2$ \\\midrule
+\Single{} & valid (yes) & 0.96 [0.89, 1.00] & 0.44 [0.39, 0.49] & 0.96 [0.89, 1.00] & 0.00 & 0.01 \\
+ & valid, importance 3 & 0.46 [0.36, 0.55] & 0.07 [0.04, 0.10] & 0.45 [0.35, 0.54] & 0.32 & 0.09 \\
+ & precision & 0.29 [0.19, 0.41] & 0.43 [0.35, 0.50] & 0.28 [0.18, 0.39] & 0.18 & 0.15 \\
+ & item recall & 0.06 [0.03, 0.10] & 0.14 [0.11, 0.17] & 0.05 [0.03, 0.08] & 0.15 & -- \\
+\addlinespace
+\Agentic{} & valid (yes) & 0.81 [0.69, 0.92] & 0.39 [0.33, 0.45] & 0.81 [0.69, 0.92] & 0.04 & 0.01 \\
+ & valid, importance 3 & 0.35 [0.30, 0.40] & 0.02 [0.00, 0.04] & 0.35 [0.30, 0.40] & 0.00 & 0.01 \\
+ & precision & 0.20 [0.14, 0.26] & 0.36 [0.29, 0.42] & 0.21 [0.15, 0.28] & 0.17 & 0.15 \\
+ & item recall & 0.04 [0.02, 0.05] & 0.10 [0.08, 0.14] & 0.04 [0.02, 0.05] & 0.06 & -- \\
+\addlinespace
+\nonMLbase{} & valid (yes) & 0.60 [0.52, 0.68] & 0.01 [0.00, 0.02] & 0.60 [0.52, 0.67] & 0.44 & 0.01 \\
+ & valid, importance 3 & 0.20 [0.11, 0.28] & 0.00 [0.00, 0.00] & 0.20 [0.11, 0.28] & 0.00 & -- \\
+ & precision & 0.19 [0.11, 0.27] & 0.06 [0.03, 0.10] & 0.17 [0.09, 0.25] & 0.25 & 0.05 \\
+ & item recall & 0.05 [0.02, 0.09] & 0.02 [0.01, 0.03] & 0.04 [0.02, 0.08] & 0.18 & -- \\
+\bottomrule\end{tabular}}
+\caption{Issue-level metrics, pooled over papers. Human only: the 10 human-labelled papers. Judge only: Opus judge labels on all 20 judged papers. PPI\texttt{++}: judge labels on all 20 papers, corrected by the human--judge gap on the labelled 10, with power-tuned $\hat\lambda$. 95\% intervals from a bootstrap over papers (4{,}000 resamples, labelled and unlabelled papers resampled separately, $\hat\lambda$ re-tuned in each). $\hat\rho^2$: squared per-issue correlation of the human and judge labels, the largest share of variance the judge labels can remove; -- where one side is constant or the unit is a real item.}\label{tab:human-ppi}\end{table}
+
+\begin{table}[H]\centering\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccc}\toprule
+$\Delta$ = \Single{} $-$ \Agentic{} & Human, 10 papers & Judge, same 10 papers & Judge, 20 papers \\\midrule
+valid (yes) & $+0.146$ [$-0.005$, $+0.279$] & $+0.070$ [$-0.048$, $+0.182$] & $+0.049$ [$-0.010$, $+0.107$] \\
+valid, importance 3 & $+0.110$ [$+0.012$, $+0.205$] & $+0.061$ [$+0.017$, $+0.108$] & $+0.049$ [$+0.022$, $+0.079$] \\
+precision & $+0.092$ [$-0.020$, $+0.204$] & $+0.127$ [$-0.021$, $+0.251$] & $+0.070$ [$-0.028$, $+0.166$] \\
+item recall & $+0.024$ [$+0.000$, $+0.049$] & $+0.052$ [$-0.014$, $+0.102$] & $+0.036$ [$-0.003$, $+0.071$] \\
+\bottomrule\end{tabular}}
+\caption{Difference between our two versions under human and judge labels, pooled over papers; 95\% paired bootstrap intervals over papers (4{,}000 resamples). Positive values favour \Single{}.}\label{tab:human-diff}\end{table}
+
+\paragraph{Limitations of this check.}
+\begin{itemize}
+\item One annotator and 10 papers; the human-only intervals are wide and
+  reflect one reading of the label definitions, which on borrowed review
+  text differs from the judge's.
+\item The annotator read the PDF; the systems and the judge read the
+  extracted text without figures, tables or equations. No issue was marked as
+  depending on a figure, but a few disagreements (e.g.\ an issue about PDF
+  rendering) may come from this.
+\item The real reviews of one paper (\texttt{mVn2JGzlET}) refer to material
+  absent from its first version (e.g.\ Theorems 2 and 3), which lowers every
+  system's matches on it under both labellers.
+\item The judge numbers here come from a re-run on 20 papers and are not the
+  12-paper judge numbers quoted in \cref{sec:results}; \Single{} on papers
+  11--20 is a regenerated sample.
+\end{itemize}
+
+\paragraph{What we would change.} First, make the definition of ``valid''
+explicit about the two questions (is the point about this paper, and is it a
+real weakness) and give both labellers the same worked examples. Under the
+clarified definition, the issues where the two readings diverge (12 with a
+note or blank cell pointing to the ambiguity, and 53 further \nonMLbase{}
+issues the judge found to be about another paper) would be labelled again
+without the judge's labels in view, together with a random sample of issues
+on which the two agreed. The specification should also gain worked examples
+of ``yes'' against ``partial'' and of importance 3 against 2, chosen on 3--4
+of the labelled papers, with agreement and PPI\texttt{++} measured on the
+remaining ones.
+
+% ---------------------------------------------------------------------
+\section{Power calculations for the trial}\label{app:power}
+Outcome $\Yp\in[0,1]$; SESOI $\delta=0.05$; $\alpha=0.05$; power $0.80$; two
+arms compared at a time, equal size $n$.
+\begin{itemize}
+\item \textbf{Superiority} (two-sided $t$-test): smallest $n$ with
+  $\Pr(|T|>t_{1-\alpha/2,\,2n-2})\ge0.8$ under noncentrality
+  $\delta/(\sigma\sqrt{2/n})$. Normal approximation:
+  $n\approx2\sigma^2(z_{0.975}+z_{0.8})^2/\delta^2=2(0.13)^2(2.80)^2/0.05^2\approx106$; exact: 108.
+\item \textbf{Equivalence} (TOST, bounds $\pm\delta$, true effect 0): smallest
+  $n$ with $2F_{t,2n-2}\!\big(\delta/(\sigma\sqrt{2/n})-t_{0.95,2n-2}\big)-1\ge0.8$: 117.
+\item \textbf{Minimum detectable effect} at the one-year cap of 173 per arm
+  ($d=0.30$).
+\item \textbf{Clustering} by first author: design effect $1+(m-1)\rho$ for
+  $m$ papers per author. \todo{Expected $m$ and $\rho$; inflate $n$.}
+\end{itemize}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{cccc}
+\toprule
+$\sigma$ & $n$/arm ($t$-test) & $n$/arm (TOST) & MDE at 173/arm \\
+\midrule
+0.10 & 64  & 70  & 0.030 \\
+0.13 & 108 & 117 & 0.040 \\
+0.16 & 162 & 177 & 0.048 \\
+\bottomrule
+\end{tabular}
+\caption{Sample size and sensitivity, computed with the noncentral $t$
+distribution (\texttt{scipy.stats}). We plan for 117 per arm and re-estimate
+$\sigma$ from pooled, unlabelled outcomes after the first deadline (cap 173).}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Prompts}\label{app:prompts}
+% Verbatim from mald/prompts.py, mald/gt.py and judge/SPEC.md.
+Prompts are reproduced verbatim from \texttt{mald/prompts.py},
+\texttt{mald/gt.py} and \texttt{judge/SPEC.md}. Text in braces is filled in
+at run time. Every generator call is constrained to a JSON schema (in
+\texttt{mald/prompts.py}): one review has a summary, up to five strengths,
+2--10 weaknesses (issue, axis, fix, effort), up to three questions per axis,
+rubric scores and a confidence; the meta-review has a summary, 1--20 issues
+(issue, axis, \texttt{raised\_by}, relevant, doable), scores and a decision.
+
+\subsection{\MLbase{}}
+Single user message, no system message; temperature 0.
+\begin{lstlisting}[style=prompt]
+Below is the full text of a paper submitted to ICLR. Acting as a peer reviewer, list the five most important weaknesses of this paper. For each, give a severity from 1 (minor) to 5 (critical). Return only JSON, with no other text.
+
+{paper}
+\end{lstlisting}
+
+\subsection{Shared task description (system message)}
+The system message of every call of \Single{} and \Agentic{}.
+\begin{lstlisting}[style=prompt]
+You help ML researchers before they submit a paper to ICLR. The authors have about four weeks before the deadline. They will revise the paper and then run you again on the full revised paper.
+
+Rubric (ICLR scale):
+- soundness (1-4): are the claims correct and supported by the method, proofs and experiments?
+- presentation (1-4): is the paper clear, complete and well organized?
+- contribution (1-4): are the ideas and results novel and significant?
+- overall (1, 3, 5, 6, 8, 10): 1 strong reject, 3 reject, 5 marginally below the threshold, 6 marginally above the threshold, 8 accept, 10 strong accept.
+
+Each weakness must name one specific problem of this paper, point to where it is (section, table, claim), and say what change would fix it. "effort" is the time the authors need for the fix: "days", "weeks" or "months".
+\end{lstlisting}
+
+\subsection{\Single{}}
+User message; the output schema holds six reviews and a meta-review.
+\begin{lstlisting}[style=prompt]
+Below is a paper draft. Simulate the ICLR review process for it in one answer. First write six independent reviews by six different reviewers, as real ICLR reviewers with different backgrounds and strictness would write them. Then write the area chair's meta-review of those six reviews.
+
+The meta-review lists the issues in order of importance for the decision, most important first. Merge issues that several reviewers share; "raised_by" lists the reviewer numbers (1-based). Set "relevant" to true if fixing the issue would change what reviewers think of the paper, and false if it is minor or a reviewer is wrong. Set "doable" to true if the authors can fix it in the four weeks before the deadline. Do not leave out any issue that a reviewer raised; mark weak ones as not relevant instead.
+
+Return only JSON.
+
+PAPER:
+{paper}
+\end{lstlisting}
+
+\subsection{\Agentic{}: reviewer}
+User message of each of the six reviewer calls; \texttt{\{persona\}} is one
+of the three blocks below.
+\begin{lstlisting}[style=prompt]
+Below is a paper draft. You are reviewer {i} of a panel of six. Write your own independent review.
+
+PAPER:
+{paper}
+
+{persona}
+
+Return only JSON.
+\end{lstlisting}
+
+\paragraph{Unconditional reviewer.} The reference review is clipped to 900 words.
+\begin{lstlisting}[style=prompt]
+REFERENCE REVIEW. A real reviewer wrote the review below for a related paper at an earlier ICLR and gave it overall {overall}. It shows you how strict this reviewer is, what they focus on and how detailed they are. Review the new paper as this reviewer would. Do not copy its points; the papers are different.
+
+{review}
+\end{lstlisting}
+
+\paragraph{Rebuttal-mode reviewer.} The review is clipped to 700 words and
+the follow-up to 300.
+\begin{lstlisting}[style=prompt]
+REFERENCE REVIEWER. A real reviewer wrote the review below for a related paper at an earlier ICLR. After the authors' response, the same reviewer wrote the follow-up shown below it, which says that the authors' changes addressed some concerns. Review the new paper as this reviewer would: raise the concerns that matter for your score, and for each one say what change or evidence would make you raise your score. Prefer concerns that the authors can fix with work before the deadline. Do not copy its points; the papers are different.
+
+REVIEW:
+{review}
+
+FOLLOW-UP AFTER THE AUTHORS' RESPONSE:
+{followup}
+\end{lstlisting}
+
+\paragraph{No reference review} (ablation only).
+\begin{lstlisting}[style=prompt]
+Review the paper as a typical ICLR reviewer.
+\end{lstlisting}
+
+\subsection{\Agentic{}: LLM-written meta-review (ablation)}
+Used only by the configurations with an LLM-written meta-review; the selected
+configuration ranks the clusters directly (\cref{sec:method}). The table has
+one line per cluster: reviewers who raised it (with their mode), axis, effort
+votes, score gap, up to three statements and a fix. \texttt{\{modes\}} is the
+note on rebuttal-mode reviewers, shown when they are in the panel:
+``Reviewers marked (reb) are reviewers who, on past papers, changed their
+minds after the authors fixed concerns; their issues are good starting points
+for revision.''
+\begin{lstlisting}[style=prompt]
+You are the area chair. Six reviewers reviewed the paper below. The table groups their weaknesses into issues. For each issue it gives the reviewers who raised it, the axis, how much effort the reviewers think the fix needs, and one or more statements of the issue.{modes}
+
+PAPER TITLE: {title}
+ABSTRACT: {abstract}
+
+ISSUES (sorted by number of reviewers, then score gap):
+{table}
+
+MEAN REVIEWER SCORES: {scores}. A low score on an axis means issues on that axis matter more for the decision.
+
+Write the meta-review. Include every issue in the table. The meta-review lists the issues in order of importance for the decision, most important first. Merge issues that several reviewers share; "raised_by" lists the reviewer numbers (1-based). Set "relevant" to true if fixing the issue would change what reviewers think of the paper, and false if it is minor or a reviewer is wrong. Set "doable" to true if the authors can fix it in the four weeks before the deadline. Do not leave out any issue that a reviewer raised; mark weak ones as not relevant instead.
+
+Return only JSON.
+\end{lstlisting}
+
+\subsection{Ground-truth parser (Muse-Glimmer-28B)}
+\paragraph{Weakness extraction,} one call per real review; output: a list of
+(text, axis).
+\begin{lstlisting}[style=prompt]
+Below is one peer review of an ML paper. List every distinct weakness or criticism that the reviewer raises about the paper, including the ones phrased as questions or requests. Rules:
+- one weakness per item, one sentence, keep the specifics (method names, datasets, sections, tables);
+- leave out praise and summaries of the paper;
+- axis: "soundness" (correctness, evidence, experiments, baselines, theory), "presentation" (clarity, writing, missing details), "contribution" (novelty, significance, related work).
+
+REVIEW:
+{review}
+\end{lstlisting}
+
+\paragraph{Rebuttal resolution,} one call per reviewer with a follow-up;
+output: a status per weakness id.
+\begin{lstlisting}[style=prompt]
+A reviewer raised the weaknesses below about a paper. After the authors' response, the reviewer wrote the follow-up comments below. For each weakness id, decide from the follow-up comments only: "resolved" if the reviewer says it was addressed or no longer a concern, "open" if the reviewer says it remains, "unknown" if the follow-up does not say.
+
+WEAKNESSES:
+{items}
+
+FOLLOW-UP COMMENTS:
+{follow}
+\end{lstlisting}
+
+\subsection{LLM judge specification}
+Given verbatim to every Claude Opus 5.5 judge subagent. The human annotator
+used the same four issue labels (\cref{app:human}).
+\begin{lstlisting}[style=prompt]
+# Judge spec (identical for every judge)
+
+You are judging outputs of three anonymous automated reviewing systems (letters A, B, C) for an ICLR 2023 submission, against the paper itself and the real reviewers' points. Do not try to guess which system is which.
+
+## Input
+`<JUDGE_DIR>/in/<forum>.json` has:
+- `paper_text`: path to the paper's first submitted version (plain text). Read all of it (in chunks if long) before judging.
+- `real_items`: atomic weaknesses the real reviewers raised (`id`, `reviewer`, `axis`, `text`).
+- `systems.<letter>.issues`: the system's ranked meta-review issues (`id` 0 = ranked first).
+- `systems.<letter>.bots`: the system's simulated reviewers, each with a list of weaknesses.
+
+## Labels
+For every issue of every system:
+- `valid`: "yes" if this paper really has this specific problem, judged from the paper text; "partial" if the problem is real but vague, generic, or partly inaccurate; "no" if it is not true of this paper, is boilerplate about some other paper, or misreads the paper.
+- `importance`: 3 = could plausibly change a reviewer's accept/reject decision; 2 = a notable weakness; 1 = minor (use 1 when `valid` is "no").
+- `doable`: true if the authors could address it within about four weeks before a deadline (writing, clarifications, modest extra experiments or analyses, added baselines that are available); false if it needs a new method, large-scale compute, new data collection, or a fundamental change of the contribution.
+- `matches`: ids of `real_items` that state substantially the same specific concern (the same problem, not just the same topic). Empty list if none.
+
+For every bot of every system:
+- `covers`: ids of `real_items` that at least one of the bot's weaknesses states substantially the same concern as.
+
+For every real item:
+- `doable`: same definition as above.
+
+## Output
+Write exactly this JSON to `<JUDGE_DIR>/out/<forum>.json` (valid JSON, no comments). Include every issue id, every bot id and every real item id exactly once, in id order.
+{"forum": "<forum>",
+ "systems": {"A": {"issues": [{"id": 0, "valid": "yes", "importance": 3, "doable": true, "matches": [4, 17]}, ...],
+                   "bots": [{"id": 0, "covers": [4, 9]}, ...]},
+             "B": {...}, "C": {...}},
+ "real_items": [{"id": 0, "doable": true}, ...]}
+A system with no issues gets `"issues": []`. Be consistent and conservative: when unsure whether two points are the same concern, decide by whether fixing one would also fix the other.
+\end{lstlisting}
+\subsection{Pilot: editor and reviewer agents}
+\todo{}
+
+% ---------------------------------------------------------------------
+\section{Data description}\label{app:data}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{lXr}
+\toprule
+Split & Source & Papers \\
+\midrule
+Pool (validation)  & ICLR 2020--2021 & \todo{} \\
+Pool (test)        & ICLR 2020--2022, NeurIPS 2022 & \todo{} \\
+Validation         & ICLR 2022, CASIMIR small test subset (54), seeded shuffle & 12 \\
+Test               & ICLR 2023, CASIMIR small test subset (77), seeded shuffle & 40 \\
+Excluded           & Other ICLR 2023 forums (reviewed concurrently) & 2{,}738 \\
+\bottomrule
+\end{tabularx}
+\caption{Splits. Test papers: 21 accepted, 19 rejected; median 38.5 atomic
+weaknesses per paper; median length 8.7k tokens (98.7\% fit in 24k).}
+\end{table}
+
+\paragraph{Rubric mapping.} Soundness = correctness (ICLR 2022--23) or
+soundness (NeurIPS 2022); contribution = mean of technical and empirical
+novelty/significance (ICLR) or contribution (NeurIPS); presentation exists only
+at NeurIPS and is never imputed; overall = rating. Each axis is min--max
+rescaled per venue-year.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{XXX}
+\toprule
+Input or quantity & Computed from & Available at prediction time? \\
+\midrule
+Paper text & first version of the test paper & yes, it is the draft \\
+Related papers, reference reviews & ICLR / NeurIPS up to year $Y-1$ & yes, public before the deadline \\
+Rebuttal-mode tag & that reviewer's follow-up in the pool & yes, same pool \\
+$\theta$, $w$, generator, meta-review type & validation (ICLR 2022) & yes, no test data \\
+Thresholds $c$, $\tau$ & none, swept over fixed ranges & n/a \\
+Real concerns, consensus, resolved labels & test reviews and follow-ups & evaluation only \\
+\bottomrule
+\end{tabularx}
+\caption{Leakage prevention: what is computed when.}
+\end{table}
+
+\paragraph{Cleaning.} Seven duplicate reviews removed (same text, or same
+forum and signature); two pool papers dropped as resubmissions of held-out
+titles; none dropped by abstract TF-IDF similarity $\ge0.8$; notes without a
+numeric overall score are not counted as reviews; papers cut at 24k tokens;
+reference reviews clipped to 900 words, follow-ups to 300. Failed generations
+(one each for \Single{} and \MLbase{}) count as empty meta-reviews.
+
+% ---------------------------------------------------------------------
+\section{Code}\label{app:code}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Repository & \repo \\
+Commit for this report & \todo{hash} \\
+\midrule
+Corpus build & \texttt{python -m mald.build} \\
+Ground truth & \texttt{python -m mald.gt test 40} \\
+Full pipeline & \texttt{scripts/pipeline.sh} \\
+Tables \& figures & \texttt{scripts/report.sh} \\
+Module 2 & \texttt{python -m mald.conformal test m [val]} \\
+\bottomrule
+\end{tabularx}
+
+\end{document}
