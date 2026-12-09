@@ -21,11 +21,13 @@ import numpy as np
 from mald import data, jl, metrics as M
 from mald.paths import OUT
 CGRID = [round(0.30 + 0.05 * i, 2) for i in range(11)]
-POOLED = ["recall_union", "recall_multi", "recall_w", "precision", "ndcg_cons", "ndcg_def", "recall_at_1",
+POOLED = ["recall_union", "recall_multi", "recall_w", "precision", "ndcg_cons", "ndcg_def", "ndcg5", "recall_at_1",
           "recall_at_3", "recall_at_5", "recall_at_10", "recall_at_20", "resolved_recall", "resolved_flagged"]
-CURVED = ["recall_w", "recall_multi", "ndcg_cons", "precision"]
+CURVED = ["recall_w", "recall_multi", "ndcg_cons", "ndcg5", "precision"]
 PANEL = ["alloc_best", "alloc_worst", "alloc_rand", "panel_union", "score_mae_best", "score_mae_worst"]
-BOOT = ["ndcg_cons", "recall_w", "recall_multi", "precision", "resolved_recall"]
+BOOT = ["ndcg_cons", "ndcg5", "recall_at_5", "recall_w", "recall_multi", "precision", "resolved_recall"]
+REFS = ["b1", "b1old", "b0"]
+GEN = "gemma"
 
 
 def load(p):
@@ -40,7 +42,7 @@ def per_paper(split, name, gts, use_judge):
         if fid not in gts:
             continue
         g = gts[fid]
-        rows.append(dict(forum=fid, accepted=bool(acc[fid]), **M.meta_level(g, rec, CGRID, use_judge),
+        rows.append(dict(forum=fid, accepted=None if acc[fid] is None else bool(acc[fid]), **M.meta_level(g, rec, CGRID, use_judge),
                          **M.panel_level(g, rec), scores=M.paper_scores(g, rec, acc[fid])))
     return rows
 
@@ -88,6 +90,65 @@ def boot(a, b, m, n=2000, seed=0):
     return [float(d0), float(np.nanquantile(ds, 0.025)), float(np.nanquantile(ds, 0.975)), float(np.nanmean(ds <= 0))]
 
 
+def strat_boot(a, b, strata, k, n, m, B=2000, seed=0):
+    """paired difference of pooled(a) - pooled(b), reweighted over strata.
+
+    a, b: per-paper rows of two systems on the same papers (same order).
+    strata: {forum: "prior" | "none"}; k of n eligible forums are "prior".
+    each draw resamples papers within each stratum and the share p ~ bin(n, k/n) / n;
+    value = p * d_prior + (1 - p) * d_none.
+    returns [value, lo95, hi95, P(value <= 0), se, d_prior, d_none].
+    """
+    rng = np.random.default_rng(seed)
+    (an, ad), (bn, bd) = sums(a, m), sums(b, m)
+    grp = {g: np.array([i for i, r in enumerate(a) if strata.get(r["forum"]) == g]) for g in ("prior", "none")}
+
+    def diff(ix):
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return an[ix].sum(-1) / ad[ix].sum(-1) - bn[ix].sum(-1) / bd[ix].sum(-1)
+
+    d0 = {g: float(diff(ix)) for g, ix in grp.items()}
+    p0 = k / n
+    ds = {g: diff(ix[rng.integers(0, len(ix), (B, len(ix)))]) for g, ix in grp.items()}
+    p = rng.binomial(n, p0, B) / n
+    v = p * ds["prior"] + (1 - p) * ds["none"]
+    v0 = p0 * d0["prior"] + (1 - p0) * d0["none"]
+    return [float(v0), float(np.nanquantile(v, 0.025)), float(np.nanquantile(v, 0.975)), float(np.nanmean(v <= 0)),
+            float(np.nanstd(v)), d0["prior"], d0["none"]]
+
+
+def strat_extra(summ, per):
+    """stratified paired bootstraps, minimum detectable difference and values
+    without contamination-flagged papers, when the build has the strata files."""
+    root = data.BUILD
+    sf = list(root.glob("strata_*.json"))
+    if not sf:
+        return
+    strata = json.loads(sf[0].read_text())
+    sh = json.loads(sf[0].with_name(sf[0].name.replace("strata_", "share_")).read_text())
+    cp = root / "contam.json"
+    contam = {f for f, ms in json.loads(cp.read_text()).items() if GEN in ms} if cp.exists() else set()
+    for rn in [x for x in REFS if x in per]:
+        ref = {r["forum"]: r for r in per[rn]}
+        for n, rows in per.items():
+            if n == rn:
+                continue
+            a = [r for r in rows if r["forum"] in ref and r["forum"] in strata]
+            b = [ref[r["forum"]] for r in a]
+            for m in ("ndcg5", "recall_w", "recall_at_5"):
+                st = strat_boot(a, b, strata, sh["k"], sh["n"], m)
+                summ[n][f"strat_{m}_vs_{rn}"] = st
+                summ[n][f"mdd_{m}_vs_{rn}"] = 2.8 * st[4]
+                keep = [i for i, r in enumerate(a) if r["forum"] not in contam]
+                summ[n][f"nocontam_boot_{m}_vs_{rn}"] = boot([a[i] for i in keep], [b[i] for i in keep], m) if keep else None
+    for n, rows in per.items():
+        for g in ("prior", "none"):
+            sub = [r for r in rows if strata.get(r["forum"]) == g]
+            summ[n] |= {f"{m}_{g}": M.pool(sub, m) for m in ("ndcg5", "recall_w")}
+            summ[n][f"n_{g}"] = len(sub)
+    summ["_strata"] = dict(share=sh, n_contam=len(contam))
+
+
 def main(split, judge, *names):
     gts = load(OUT / f"gt_{split}.jsonl")
     summ, per = {}, {}
@@ -100,15 +161,16 @@ def main(split, judge, *names):
         (OUT / split / f"eval_{n}.json").write_text(json.dumps(rows, default=float))
         per[n] = rows
         summ[n] = summarize(rows)
-    if "b1" in per:
-        ref = {r["forum"]: r for r in per["b1"]}
+    for rn in [x for x in REFS if x in per]:
+        ref = {r["forum"]: r for r in per[rn]}
         for n, rows in per.items():
-            if n == "b1":
+            if n == rn:
                 continue
             a = [r for r in rows if r["forum"] in ref]
             b = [ref[r["forum"]] for r in a]
             for m in BOOT:
-                summ[n][f"boot_{m}_vs_b1"] = boot(a, b, m)
+                summ[n][f"boot_{m}_vs_{rn}"] = boot(a, b, m)
+    strat_extra(summ, per)
     path = OUT / split / "summary.json"
     allsys = json.loads(path.read_text())["systems"] if path.exists() else {}
     allsys.update(summ)
@@ -117,6 +179,8 @@ def main(split, judge, *names):
             "p5_legacy", "alloc_best", "alloc_worst", "panel_overall_spearman", "panel_accept_auc"]
     print("system".ljust(14) + "".join(k[:10].rjust(11) for k in keys))
     for n, s in summ.items():
+        if n.startswith("_"):
+            continue
         print(n.ljust(14) + "".join(f"{s.get(k, float('nan')):11.3f}" for k in keys))
 
 

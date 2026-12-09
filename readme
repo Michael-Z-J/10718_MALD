@@ -53,3 +53,33 @@ LLM judge (secondary check, 12 test papers):
 MALD_JUDGE=$MALD_ROOT/judge python -m mald.judge_prep 12 m b1 b0     # bundles + spec in the judge dir
 then give each judge the spec in the judge dir and two papers, and let it write <judge dir>/out/<forum>.json;
 MALD_JUDGE=<dir>[:<dir>] python -m mald.judge_agg > report/judge_tables.tex
+
+Dec8 notes (final report: conformal analysis, ICLR 2027 / CoRL 2022 / UAI 2022 test sets):
+New roots under MALD_ROOT, each with an override: roll/ (MALD_ROLL), raw/ (MALD_RAW),
+build27/ (MALD_BUILD27), build_cu/ (MALD_BUILD_CU). A new split reads its own build, so set
+MALD_BUILD to MALD_BUILD27 or MALD_BUILD_CU for it (scripts/new_splits.sh does this).
+
+Conformal prediction on repeated samples of the selected panel (40 ICLR 2023 test papers):
+python -m mald.roll test 40 6                 # six samples per reviewer (fixed persona, new seed) -> roll/test/m.jsonl
+python -m mald.issues test 6                  # issue clusters over all samples + judge bundles
+then label the issues with the LLM judge (spec: judge/SPEC_roll.md, one output json per paper),
+python -m mald.rollcp test 6                  # score intervals, issue label sets, stated confidence -> roll/test/
+python -m mald.strata test 6                  # calibration by reviewer mode (unconditional / rebuttal)
+python -m mald.relate test 6                  # real reviewer disagreement vs stated confidence vs interval width
+MALD_CONF_SCALE=1 adds the meaning of each confidence level to the prompt (the robustness run).
+
+New test sets (data steps once; OpenReview needs a login in OPENREVIEW_USERNAME / OPENREVIEW_PASSWORD
+and is paced at 8 s per request; exit code 3 means rate limited):
+for v in ICLR.cc/2027/Conference ICLR.cc/2026/Conference ICLR.cc/2025/Conference ICLR.cc/2024/Conference; do
+    python -m mald.fetch venue $v; done                        # forums with replies -> raw/<venue>/forums.jsonl
+python -m mald.comeback <comeback_papers.json> <raw>/comeback_b    # ICLR 2024-26 comeback papers (rebuttal references)
+python -m mald.sample test27                  # resubmission matching, arXiv v1 search and download, seed 718
+python -m mald.pdftext <raw>/sample/pdf <build27>/text         # pdf -> text with marker (GPU)
+python -m mald.build27 test27                 # ICLR 2027 split and its frozen pool -> build27/
+python -m mald.buildcu                        # CoRL 2022 and UAI 2022 splits from CASIMIR -> build_cu/
+Runs and evaluation (needs report/selected.json from the validation selection):
+scripts/new_splits.sh                         # gt, four systems, evaluation for test27, test_corl, test_uai
+The ICLR 2027 summary adds strat_* (difference reweighted over the resubmission strata:
+[value, lo95, hi95, P<=0, se, diff resubmissions, diff first submissions]), mdd_* (minimum detectable
+difference at 80% power) and nocontam_* (without papers whose arXiv version predates the generator's
+training cutoff). The model metric of these sets is nDCG@5 (ndcg5), the task metric rec_w (recall_w).

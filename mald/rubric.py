@@ -12,22 +12,42 @@ AXES = ("soundness", "presentation", "contribution", "overall")
 
 # venue field name(s) per axis. a list means the mean of the fields.
 FIELDS = {
-    "soundness": ["correctness", "soundness", "technical_quality"],
-    "presentation": ["presentation", "clarity_of_presentation"],
+    "soundness": [
+        "correctness",
+        "soundness",
+        "technical_quality",
+        "Q2(3) Correctness/Technical quality",
+    ],
+    "presentation": [
+        "presentation",
+        "clarity_of_presentation",
+        "Q2(6) Clarity of writing",
+    ],
     "contribution": [
         ["technical_novelty_and_significance", "empirical_novelty_and_significance"],
         "contribution",
+        ["Q2(1) Originality/Novelty", "Q2(2) Significance/Impact"],
+        ["originality", "impact"],
     ],
-    "overall": ["recommendation", "rating", "overall_rating"],
+    "overall": ["recommendation", "rating", "overall_rating", "Q6 Overall score"],
 }
 
 
+# corl text labels (no leading int), from low to high
+LABELS = {"poor": 1, "fair": 2, "good": 3, "very good": 4, "excellent": 5,
+          "strong reject": 1, "weak reject": 2, "weak accept": 3, "strong accept": 4}
+
+
 def num(v):
-    """leading int of a form value such as '8: accept, good paper', else None."""
+    """leading int of a form value such as '8: accept, good paper', else a
+    corl label such as 'Very Good: ...', else None."""
     if isinstance(v, (int, float)):
         return float(v)
     m = re.match(r"\s*(-?\d+)", str(v or ""))
-    return float(m.group(1)) if m else None
+    if m:
+        return float(m.group(1))
+    lab = str(v or "").split(":")[0].strip().lower()
+    return float(LABELS[lab]) if lab in LABELS else None
 
 
 def raw(content):

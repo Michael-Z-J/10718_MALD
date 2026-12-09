@@ -31,6 +31,9 @@ scores (paper level, across papers; no matcher involved):
   spearman / mae of panel-mean vs real-mean per axis, accept auc of the
   panel-mean overall, meta decision accuracy, score-allocated per-reviewer mae.
 """
+import json
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.stats import spearmanr
@@ -62,6 +65,12 @@ def judge(concern_texts, issues):
     return sorted({i - 1 for i in out.get("ids", []) if 1 <= i <= len(issues)})
 
 
+def matrix(gt, meta_issues):
+    with ThreadPoolExecutor(4) as ex:
+        rows = list(ex.map(lambda c: judge(c["texts"], meta_issues), gt["clusters"]))
+    return rows
+
+
 def dcg(gains):
     return sum(g / np.log2(i + 2) for i, g in enumerate(gains))
 
@@ -82,6 +91,20 @@ def ndcg(rows, meta_issues, rel):
         return 0.0  # an empty meta-review tells the author nothing
     ideal = dcg(sorted(rel, reverse=True)[: len(meta_issues)])
     return dcg(gains) / ideal if ideal > 0 else np.nan
+
+
+def ndcg5(rows, meta_issues, rel, k=5):
+    """ndcg of the first k meta issues, ideal over min(k, |G|) concerns.
+
+    gains as in ndcg (matches at rank >= k dropped); the ideal does not use
+    the list length, so a short list is not rewarded.
+    """
+    if not meta_issues:
+        return 0.0
+    v = ndcg([[i for i in r if i < k] for r in rows], meta_issues[:k], rel)
+    short = dcg(sorted(rel, reverse=True)[: min(k, len(meta_issues))])
+    ideal = dcg(sorted(rel, reverse=True)[:k])
+    return v * short / ideal if ideal > 0 else np.nan
 
 
 def legacy_p5(gt, meta_issues, tau=0.5):
@@ -116,7 +139,8 @@ def issue_metrics(cl, rows, issues):
     matched = set(i for r in rows for i in r)
     out = dict(recall_union=[hit.sum(), len(cl)], recall_multi=[(hit & multi).sum(), multi.sum()],
                recall_w=[(cons * hit).sum(), cons.sum()], precision=[len(matched), len(issues)],
-               ndcg_cons=[ndcg(rows, issues, cons), 1], ndcg_def=[ndcg(rows, issues, defi), 1])
+               ndcg_cons=[ndcg(rows, issues, cons), 1], ndcg_def=[ndcg(rows, issues, defi), 1],
+               ndcg5=[ndcg5(rows, issues, cons), 1])
     for k in (1, 3, 5, 10, 15, 20):
         hk = np.array([any(i < k for i in r) for r in rows])
         out[f"recall_at_{k}"] = [(cons * hk).sum(), cons.sum()]
@@ -239,10 +263,38 @@ def score_summary(rows):
         acc = [(r[src]["overall"], r["accepted"]) for r in rows if r[src] and r[src].get("overall") is not None]
         if len(acc) >= 5 and len({a for _, a in acc}) == 2:
             out[f"{src}_accept_auc"] = float(roc_auc_score([a for _, a in acc], [s for s, _ in acc]))
-    dec = [(r["decision"] == "accept", r["accepted"]) for r in rows if r["decision"]]
+    dec = [(r["decision"] == "accept", r["accepted"]) for r in rows if r["decision"] and r["accepted"] is not None]
     if dec:
         out["decision_acc"] = float(np.mean([p == a for p, a in dec]))
     sd = [(r["panel_sd"], r["real_sd"]) for r in rows if r["panel_sd"] is not None]
     if len(sd) >= 5:
         out["disagreement_spearman"] = float(spearmanr(*zip(*sd)).statistic)
     return out
+
+
+def calibrate_tau(pairs):
+    """choose tau maximizing f1 of (max cosine >= tau) against judge labels.
+
+    pairs: list of (gt concern texts, issue text, judge label).
+    """
+    sims = np.array([float((embed.vecs(c) @ embed.vecs([t]).T).max()) for c, t, _ in pairs])
+    lab = np.array([l for _, _, l in pairs])
+    best = (0, 0.5)
+    for tau in np.arange(0.4, 0.95, 0.01):
+        p = sims >= tau
+        tp, fp, fn = (p & lab).sum(), (p & ~lab).sum(), (~p & lab).sum()
+        f1 = 2 * tp / (2 * tp + fp + fn) if tp else 0
+        best = max(best, (f1, float(tau)))
+    return dict(tau=best[1], f1=best[0], n=len(pairs), pos=int(lab.sum()))
+
+
+def boot(a, b, n=2000, seed=0):
+    """paired bootstrap of mean(a - b) over papers: (diff, lo95, hi95, p(diff<=0))."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ok = ~(np.isnan(a) | np.isnan(b))
+    d = a[ok] - b[ok]
+    if len(d) == 0:
+        return (np.nan,) * 4
+    rng = np.random.default_rng(seed)
+    bs = np.array([d[rng.integers(0, len(d), len(d))].mean() for _ in range(n)])
+    return float(d.mean()), float(np.quantile(bs, 0.025)), float(np.quantile(bs, 0.975)), float((bs <= 0).mean())
