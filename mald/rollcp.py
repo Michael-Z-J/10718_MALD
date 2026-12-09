@@ -1,6 +1,6 @@
 """conformal prediction on the rollouts: scores (regression), issues (classification).
 
-usage: python -m mald.conformal <split> <k>
+usage: python -m mald.rollcp <split> <k>
   roll/<split>/m*.jsonl      one row per (forum, bot, rollout), pooled over nodes; rollouts 0 .. k-1 are used
   out/gt_<split>.jsonl       real reviewers: scores and items
   roll/<split>/issues.jsonl  issue clusters with their mentions

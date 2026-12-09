@@ -1,13 +1,13 @@
 """conformal prediction stratified by reviewer mode (unconditional / rebuttal).
 
 usage: python -m mald.strata <split> <k>
-  inputs of mald.conformal --> roll/<split>/strata.json
+  inputs of mald.rollcp --> roll/<split>/strata.json
 
 reviewers of one mode are taken as exchangeable with each other, not with
 the other mode. a scheme says which reviewers share one conformal quantile:
   all   the six reviewers
   mode  the three reviewers of one mode
-  slot  one reviewer slot (the scheme of mald.conformal)
+  slot  one reviewer slot (the scheme of mald.rollcp)
 every scheme is scored per mode, so the tables show what a shared quantile
 does to the coverage of each mode.
 
@@ -30,7 +30,7 @@ import polars as pl
 from sklearn.linear_model import LogisticRegression
 
 from mald import jl, roll
-from mald.conformal import ALPHAS, AX, BETA, quant, score_cp, stats, units
+from mald.rollcp import ALPHAS, AX, BETA, quant, score_cp, stats, units
 from mald.paths import OUT, ROLL
 
 SCHEMES = ("all", "mode", "slot")

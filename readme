@@ -63,7 +63,7 @@ Conformal prediction on repeated samples of the selected panel (40 ICLR 2023 tes
 python -m mald.roll test 40 6                 # six samples per reviewer (fixed persona, new seed) -> roll/test/m.jsonl
 python -m mald.issues test 6                  # issue clusters over all samples + judge bundles
 then label the issues with the LLM judge (spec: judge/SPEC_roll.md, one output json per paper),
-python -m mald.conformal test 6               # score intervals, issue label sets, stated confidence -> roll/test/
+python -m mald.rollcp test 6                  # score intervals, issue label sets, stated confidence -> roll/test/
 python -m mald.strata test 6                  # calibration by reviewer mode (unconditional / rebuttal)
 python -m mald.relate test 6                  # real reviewer disagreement vs stated confidence vs interval width
 MALD_CONF_SCALE=1 adds the meaning of each confidence level to the prompt (the robustness run).

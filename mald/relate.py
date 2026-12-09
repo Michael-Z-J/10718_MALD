@@ -25,7 +25,7 @@ import polars as pl
 from scipy.stats import rankdata
 
 from mald import data, jl, roll
-from mald.conformal import BETA, rho
+from mald.rollcp import BETA, rho
 from mald.paths import OUT, ROLL
 from mald.strata import pooled
 
