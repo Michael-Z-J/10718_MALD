@@ -40,15 +40,22 @@ def paper(forum, model="gemma"):
 # retrieval
 
 @cache
-def pool_index(year):
-    """pool forums for a target year with bge vectors of title + abstract."""
+def pool_index(year, reb=False):
+    """pool forums for a target with bge vectors of title + abstract.
+
+    reb: for a new split (str target), the pool and the split's comeback
+    forums, which serve only as rebuttal-mode references. for an int year,
+    the pool alone.
+    """
     f = data.pool(year)
+    if reb and isinstance(year, str):
+        f = pl.concat([f, data.comeback(year)], how="diagonal_relaxed")
     v = embed.vecs([f"{t}. {a}" for t, a in zip(f["title"], f["abstract"])])
     return f, v
 
 
-def neighbors(forum, year, k):
-    f, v = pool_index(year)
+def neighbors(forum, year, k, reb=False):
+    f, v = pool_index(year, reb)
     me = data.forums().filter(pl.col("forum") == forum).row(0, named=True)
     q = embed.vecs([f"{me['title']}. {me['abstract']}"])[0]
     idx = np.argsort(-(v @ q))[:k]
@@ -79,7 +86,8 @@ def exemplars(forum, year, n_unc, n_reb, seed):
       overall-score terciles; reviewer i gets one of the 3 nearest reviews
       of tercile i mod 3, so the panel spans lenient to strict reviewers.
     rebuttal: the nearest reviews whose author wrote a follow-up that says
-      the authors' response changed their mind.
+      the authors' response changed their mind. for a new split the nearest
+      papers include its comeback forums.
     """
     nb = neighbors(forum, year, 200)
     rank = {f: i for i, f in enumerate(nb["forum"])}
@@ -98,6 +106,11 @@ def exemplars(forum, year, n_unc, n_reb, seed):
         used.add(r["forum"])
         unc.append(r)
     fu = _followups()
+    if isinstance(year, str):
+        nr = neighbors(forum, year, 200, reb=True)
+        rr = {f: i for i, f in enumerate(nr["forum"])}
+        rv = data.reviews().filter(pl.col("forum").is_in(nr["forum"].to_list())).with_columns(
+            pl.col("forum").replace_strict(rr).alias("rank")).sort("rank")
     reb = []
     for r in rv.iter_rows(named=True):
         if len(reb) == n_reb:

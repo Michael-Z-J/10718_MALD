@@ -1,6 +1,8 @@
 httpx
+marker-pdf
 matplotlib
 numpy
+openreview-py
 polars
 scikit-learn
 scipy
